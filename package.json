@@ -1,0 +1,22 @@
+{
+  "name": "starnotes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "STARNOTES by STARSAHIL — HD handwritten notes for B.Tech 1st Semester",
+  "author": "STARSAHIL",
+  "license": "UNLICENSED",
+  "scripts": {
+    "www": "rm -rf www && mkdir -p www && cp -r index.html manifest.webmanifest sw.js css js assets www/",
+    "android:add": "npm run www && cap add android",
+    "android:sync": "npm run www && cap sync android",
+    "apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "serve": "npx --yes http-server -p 4173 -c-1 ."
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}

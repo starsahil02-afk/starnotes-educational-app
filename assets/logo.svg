@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="navy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B2149"/>
+      <stop offset="55%" stop-color="#071733"/>
+      <stop offset="100%" stop-color="#132E5C"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#FBE7A1"/>
+      <stop offset="45%" stop-color="#E8C25A"/>
+      <stop offset="100%" stop-color="#B8912F"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#D4AF37" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#navy)"/>
+  <rect x="10" y="10" width="492" height="492" rx="108" fill="none" stroke="#D4AF37" stroke-opacity="0.45" stroke-width="2.5"/>
+  <circle cx="256" cy="216" r="196" fill="url(#glow)"/>
+  <polygon points="256.00,98.00 286.56,183.93 377.74,186.45 305.45,242.07 331.24,329.55 256.00,278.00 180.76,329.55 206.55,242.07 134.26,186.45 225.44,183.93" fill="url(#gold)"/>
+  <polygon points="256.00,152.00 273.63,201.73 326.38,203.13 284.53,235.27 299.50,285.87 256.00,256.00 212.50,285.87 227.47,235.27 185.62,203.13 238.37,201.73" fill="#0B2149" opacity="0.92"/>
+  <polygon points="256.00,180.00 267.17,210.63 299.75,211.79 274.07,231.87 283.04,263.21 256.00,245.00 228.96,263.21 237.93,231.87 212.25,211.79 244.83,210.63" fill="#FBE7A1"/>
+  <g fill="none" stroke="url(#gold)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M126 372c0-14 34-24 74-24 22 0 40 4 56 12 16-8 34-12 56-12 40 0 74 10 74 24"/>
+    <path d="M126 372v46c0 14 34 24 74 24 22 0 40-4 56-12 16 8 34 12 56 12 40 0 74-10 74-24v-46"/>
+    <path d="M256 360v58"/>
+  </g>
+  <g fill="#FBE7A1">
+    <circle cx="120" cy="150" r="7"/><circle cx="392" cy="132" r="9"/><circle cx="404" cy="248" r="5"/><circle cx="108" cy="252" r="5"/>
+  </g>
+</svg>

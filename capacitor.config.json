@@ -1,0 +1,12 @@
+{
+  "appId": "com.starsahil.starnotes",
+  "appName": "Starnotes",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#061428"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
