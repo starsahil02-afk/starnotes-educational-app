@@ -7,7 +7,7 @@
 import { getConfig, isConfigured } from "./config.js";
 import { DEMO_SUBJECTS, DEMO_UNITS, DEMO_CHAPTERS, DEMO_NOTES } from "./demo-data.js";
 
-const SB_CDN = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+const SB_CDN = "https://esm.sh/@supabase/supabase-js@2";
 
 let _client = null;
 let _clientPromise = null;
@@ -92,7 +92,7 @@ export async function listSubjects() {
   const sb = await client();
   const { data, error } = await sb
     .from("subjects")
-    .select("id,name,slug,description,icon,cover_url,is_extra,sort_order")
+    .select("id,name,description,icon,cover_url,is_extra,sort_order")
     .eq("is_published", true)
     .order("sort_order", { ascending: true })
     .order("name", { ascending: true });
@@ -131,7 +131,7 @@ export async function listChapters(subjectId, { includeDrafts = false } = {}) {
   const sb = await client();
   let q = sb
     .from("chapters")
-    .select("id,unit_id,subject_id,chapter_number,title,description,topics,is_published,sort_order")
+    .select("id,unit_id,subject_id,chapter_number,title,description,topics,is_published")
     .eq("subject_id", subjectId)
     .order("chapter_number", { ascending: true });
   if (!includeDrafts) q = q.eq("is_published", true);
@@ -151,7 +151,7 @@ export async function getChapter(id) {
   const sb = await client();
   const { data, error } = await sb
     .from("chapters")
-    .select("*, units(id,unit_number,title), subjects(id,name,slug)")
+    .select("*, units(id,unit_number,title), subjects(id,name)")
     .eq("id", id)
     .maybeSingle();
   if (error) fail(error, "Could not load this chapter.");
@@ -281,7 +281,7 @@ export async function search(term) {
   const sb = await client();
   const safe = q.replace(/[%,()*]/g, " ").trim();
   const [subRes, chRes] = await Promise.all([
-    sb.from("subjects").select("id,name,slug,description,is_extra")
+    sb.from("subjects").select("id,name,description,is_extra")
       .eq("is_published", true).ilike("name", `%${safe}%`).limit(8),
     sb.from("chapters")
       .select("id,title,chapter_number,description,topics,subject_id,unit_id,subjects(id,name),units(unit_number,title)")
@@ -297,22 +297,109 @@ export async function search(term) {
 /* ============================================================
    AUTH + PROFILE
    ============================================================ */
-export async function sendOtp(phone) {
-  if (isPreview()) throw new Error("Connect the backend first to send a real OTP.");
+function friendlyAuthError(error, fallback) {
+  const m = String(error?.message || "").toLowerCase();
+  if (m.includes("invalid login")) return "Incorrect email or password.";
+  if (m.includes("email not confirmed")) return "Please confirm your email first (check your inbox), then sign in.";
+  if (m.includes("already registered") || m.includes("already been registered")) return "This email already has an account. Try signing in.";
+  if (m.includes("registration is closed") || m.includes("signups not allowed") || m.includes("database error saving new user"))
+    return "New registrations are closed. Ask the owner for access.";
+  if (m.includes("same password")) return "Choose a password different from your old one.";
+  if (m.includes("rate limit") || m.includes("too many")) return "Too many attempts. Please wait a minute and try again.";
+  if (m.includes("password") && m.includes("characters")) return "Password must be at least 8 characters.";
+  if (m.includes("failed to fetch") || m.includes("network")) return "Cannot reach the server. Check your connection.";
+  return error?.message || fallback;
+}
+
+export async function signInEmail(email, password) {
+  if (isPreview()) throw new Error("Connect the backend first to sign in.");
   const sb = await client();
-  const { error } = await sb.auth.signInWithOtp({
-    phone,
-    options: { shouldCreateUser: true, channel: "sms" },
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(friendlyAuthError(error, "Could not sign in."));
+  return data;
+}
+
+export async function signUpEmail(email, password, fullName = "") {
+  if (isPreview()) throw new Error("Connect the backend first to create an account.");
+  const sb = await client();
+  const { data, error } = await sb.auth.signUp({
+    email,
+    password,
+    options: { data: { full_name: fullName }, emailRedirectTo: authRedirectUrl() },
   });
-  if (error) fail(error, "Could not send the OTP.");
+  if (error) throw new Error(friendlyAuthError(error, "Could not create the account."));
+  return data;
+}
+
+// Where Supabase email links (confirm / recover) send the user back to.
+// Must be listed under Authentication → URL Configuration → Redirect URLs.
+function authRedirectUrl() {
+  return location.origin + location.pathname;
+}
+
+export async function resetPassword(email) {
+  if (isPreview()) throw new Error("Connect the backend first.");
+  const sb = await client();
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: authRedirectUrl() });
+  if (error) throw new Error(friendlyAuthError(error, "Could not send the reset email."));
   return true;
 }
 
-export async function verifyOtp(phone, token) {
+/* Reads the tokens Supabase appends to the URL after an email link
+   (#access_token=…&type=recovery) and turns them into a session.
+   The hash is removed immediately so the hash router never sees the tokens.
+   Returns { type, error } or null when the URL carries no auth data. */
+export async function consumeAuthRedirect() {
+  if (isPreview()) return null;
+  const raw = location.hash.replace(/^#/, "");
+  if (!raw || raw.startsWith("/")) return null;
+  const p = new URLSearchParams(raw);
+  const hasTokens = p.get("access_token") && p.get("refresh_token");
+  const hasError = p.get("error") || p.get("error_code");
+  if (!hasTokens && !hasError) return null;
+
+  history.replaceState(null, "", location.pathname + location.search + "#/home");
+
+  if (hasError) {
+    const code = p.get("error_code") || "";
+    const expired = code === "otp_expired" || /expired|invalid/i.test(p.get("error_description") || "");
+    return {
+      type: p.get("type") || "error",
+      error: expired
+        ? "This link has expired or was already used. Request a new one."
+        : (p.get("error_description") || "The email link could not be used.").replace(/\+/g, " "),
+    };
+  }
+
   const sb = await client();
-  const { data, error } = await sb.auth.verifyOtp({ phone, token, type: "sms" });
-  if (error) fail(error, "That code did not work. Please check and try again.");
-  return data;
+  const { error } = await sb.auth.setSession({
+    access_token: p.get("access_token"),
+    refresh_token: p.get("refresh_token"),
+  });
+  if (error) return { type: p.get("type") || "error", error: "This link has expired or was already used. Request a new one." };
+  return { type: p.get("type") || "signup", error: null };
+}
+
+export async function updatePassword(newPassword) {
+  if (isPreview()) throw new Error("Connect the backend first.");
+  const sb = await client();
+  const { error } = await sb.auth.updateUser({ password: newPassword });
+  if (error) throw new Error(friendlyAuthError(error, "Could not update your password."));
+  return true;
+}
+
+// Public sign-up switch (see supabase/schema.sql §8). If the function does not
+// exist yet (schema not re-run) we assume open; the database still enforces it.
+export async function registrationOpen() {
+  if (isPreview()) return true;
+  try {
+    const sb = await client();
+    const { data, error } = await sb.rpc("registration_open");
+    if (error) return true;
+    return data !== false;
+  } catch {
+    return true;
+  }
 }
 
 export async function signOut() {
@@ -344,7 +431,7 @@ export async function getProfile() {
   if (error) fail(error, "Could not load your profile.");
   if (data) return data;
   // profile row should be created by a DB trigger; create defensively if missing
-  const row = { id: user.id, phone: user.phone, full_name: "", role: "student" };
+  const row = { id: user.id, email: user.email || null, phone: user.phone || null, full_name: "", role: "student" };
   await sb.from("profiles").insert(row);
   return row;
 }
@@ -714,7 +801,7 @@ export const DB = {
   mode, isPreview, client,
   listSubjects, getSubject, listUnits, listChapters, getChapter, getNote, listNotes,
   recentNotes, popularNotes, subjectStats, search,
-  sendOtp, verifyOtp, signOut, session, onAuthChange, getProfile, updateProfile,
+  signInEmail, signUpEmail, resetPassword, consumeAuthRedirect, updatePassword, registrationOpen, signOut, session, onAuthChange, getProfile, updateProfile,
   listBookmarks, isBookmarked, toggleBookmark, listDownloads, recordDownload,
   saveProgress, getProgress, recordView, recentlyViewed,
   signedUrlFor, uploadPdf, removePdf, uploadCover,

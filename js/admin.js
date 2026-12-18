@@ -10,6 +10,7 @@ import { countPdfPages } from "./reader.js";
 
 const ICONS = ["book", "atom", "sigma", "cpu", "leaf", "heart", "bolt", "code", "layers", "star", "file"];
 let selectedSubject = null;
+let selectedUnitFilter = "all";
 
 function guard(ctx) {
   return ctx.profile?.role === "admin";
@@ -24,87 +25,35 @@ export function denied() {
   };
 }
 
-
-/* Shown when the backend is not connected yet — explains exactly how to
-   switch the upload options on, instead of a misleading "access only". */
-function setupGuide() {
-  const steps = [
-    ["Create the backend", "Sign up free at supabase.com and create a project. Copy the Project URL and the anon public key from Settings → API."],
-    ["Create the tables", "In SQL Editor run supabase/schema.sql, then supabase/seed.sql. This builds subjects, units, chapters, notes, bookmarks, downloads and the security rules."],
-    ["Turn on phone OTP", "Authentication → Providers → Phone → enable, and connect an SMS provider (Twilio, MessageBird, Vonage or Textlocal)."],
-    ["Connect this app", "Open Profile → Backend setup and paste the URL and anon key, then Save & reload."],
-    ["Sign in and become admin", "Sign in with your mobile number, then run in SQL Editor: update public.profiles set role = 'admin' where phone = '+91XXXXXXXXXX';"],
-    ["Upload your notes", "Reload the app — Admin panel appears in Profile. Open Admin → Upload PDF, pick subject → unit → chapter and select one or many PDFs."],
-  ];
-  return {
-    html: `
-    <a class="btn btn--ghost btn--sm" href="#/home" style="margin-bottom:12px">${icon("back")} Back to app</a>
-    <div class="notice" style="margin-bottom:16px">${icon("shield")}
-      <div><b>Admin panel is switched off in preview mode.</b> Uploading needs a real database and storage,
-      so it stays locked until the backend is connected. Nothing here is simulated — that is why you cannot
-      see an upload button yet.</div></div>
-
-    <div class="section-title" style="margin-top:0"><div><span class="eyebrow">One time setup</span><h2>Switch on the admin panel</h2></div></div>
-    <div class="card" style="padding:6px">
-      ${steps.map(([t, d], i) => `
-        <div class="row" style="align-items:flex-start;border:0;box-shadow:none;background:none;cursor:default">
-          <div class="row__icon" style="width:30px;height:30px;border-radius:9px;font-size:12px;font-weight:800">${i + 1}</div>
-          <div class="row__body"><div class="row__title">${esc(t)}</div>
-          <div class="row__sub" style="white-space:normal;line-height:1.55">${esc(d)}</div></div>
-        </div>`).join("")}
-    </div>
-
-    <div class="btn-row" style="margin-top:16px">
-      <button class="btn btn--primary" data-action="backend-setup" style="flex:1">${icon("settings")} Open backend setup</button>
-    </div>
-
-    <div class="section-title"><div><span class="eyebrow">After setup</span><h2>What the admin panel gives you</h2></div></div>
-    <div class="card card--pad">
-      <div class="prose small" style="line-height:1.75">
-        <b>Upload PDF</b> — pick a subject, then a unit, then a chapter (or create a new one on the spot) and
-        select one or many PDFs. Files are stored byte-for-byte at full quality, with page count and size
-        detected automatically.<br/><br/>
-        <b>Subjects / Units / Chapters</b> — add, edit, reorder, delete and publish or unpublish.<br/><br/>
-        <b>Users</b> — see registered students and grant or remove administrator access.<br/><br/>
-        <b>Overview</b> — total downloads, popular chapters and live statistics.
-      </div>
-    </div>
-    ${""}`,
-    onMount(view) {
-      const btn = view.querySelector('[data-action="backend-setup"]');
-      if (btn) btn.onclick = () => import("./screens.js").then((m) => m.backendModal());
-    },
-  };
-}
-
 const TABS = [
-  ["overview", "Overview", "chart"],
-  ["subjects", "Subjects", "grid"],
-  ["units", "Units", "layers"],
-  ["chapters", "Chapters", "file"],
-  ["upload", "Upload PDF", "upload"],
-  ["users", "Users", "users"],
+  ["overview", "Overview"],
+  ["subjects", "Subjects"],
+  ["units", "Units"],
+  ["chapters", "Chapters"],
+  ["upload", "Upload & PDFs"],
+  ["users", "Users"],
 ];
 
 function tabsHtml(active) {
   return `<div class="admin-tabs">
-    ${TABS.map(([k, label, ic]) => `<button data-admin-tab="${k}" class="${k === active ? "is-active" : ""}">${esc(label)}</button>`).join("")}
+    ${TABS.map(([k, label]) => `<button data-admin-tab="${k}" class="${k === active ? "is-active" : ""}">${esc(label)}</button>`).join("")}
   </div>`;
 }
 
 export async function admin(ctx, tab = "overview") {
-  if (DB.isPreview()) return setupGuide();
   if (!guard(ctx)) return denied();
 
   const subjects = await DB.adminListSubjects().catch(() => []);
-  if (!selectedSubject && subjects[0]) selectedSubject = subjects[0].id;
+  if (!selectedSubject || !subjects.some((s) => s.id === selectedSubject)) {
+    selectedSubject = subjects[0]?.id || null;
+  }
 
   const header = `
     <a class="btn btn--ghost btn--sm" href="#/home" style="margin-bottom:12px">${icon("back")} Back to app</a>
     <section class="hero" style="padding:18px 20px">
       <div class="hero__eyebrow">Starsahil · Control room</div>
       <h1 style="font-size:22px;margin:8px 0 4px">Admin Panel</h1>
-      <p>Manage subjects, units, chapters and HD handwritten notes.</p>
+      <p>Manage subjects, units, chapters and HD handwritten PDFs.</p>
     </section>
     ${tabsHtml(tab)}`;
 
@@ -113,7 +62,7 @@ export async function admin(ctx, tab = "overview") {
   else if (tab === "subjects") body = subjectsHtml(subjects);
   else if (tab === "units") body = await unitsHtml(subjects);
   else if (tab === "chapters") body = await chaptersHtml(subjects);
-  else if (tab === "upload") body = uploadHtml(subjects);
+  else if (tab === "upload") body = await uploadHtml(subjects);
   else if (tab === "users") body = await usersHtml();
 
   return {
@@ -161,11 +110,12 @@ function subjectsHtml(subjects) {
     <table class="tbl"><thead><tr><th>Subject</th><th>Type</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead><tbody>
       ${subjects.map((s) => `
         <tr>
-          <td><b>${esc(s.name)}</b><br/><span class="tiny muted">${esc(s.slug || "")}</span></td>
+          <td><b>${esc(s.name)}</b></td>
           <td>${s.is_extra ? `<span class="chip">Extra</span>` : `<span class="chip chip--navy">Main</span>`}</td>
           <td>${s.sort_order ?? 0}</td>
           <td>${s.is_published ? `<span class="chip chip--live">Live</span>` : `<span class="chip chip--draft">Draft</span>`}</td>
           <td><div class="tbl-actions">
+            <button class="mini-btn" data-admin="manage-pdfs" data-id="${s.id}">Manage PDFs</button>
             <button class="mini-btn" data-admin="edit-subject" data-id="${s.id}">Edit</button>
             <button class="mini-btn" data-admin="toggle-subject" data-id="${s.id}">${s.is_published ? "Unpublish" : "Publish"}</button>
             <button class="mini-btn mini-btn--danger" data-admin="del-subject" data-id="${s.id}">Delete</button>
@@ -218,6 +168,7 @@ async function chaptersHtml(subjects) {
         <td>${c.units ? "U" + c.units.unit_number : "—"}</td>
         <td>${c.is_published ? `<span class="chip chip--live">Live</span>` : `<span class="chip chip--draft">Draft</span>`}</td>
         <td><div class="tbl-actions">
+          <button class="mini-btn" data-admin="upload-to-chapter" data-id="${c.id}">+ Upload PDF</button>
           <button class="mini-btn" data-admin="edit-chapter" data-id="${c.id}">Edit</button>
           <button class="mini-btn" data-admin="toggle-chapter" data-id="${c.id}">${c.is_published ? "Unpublish" : "Publish"}</button>
           <button class="mini-btn mini-btn--danger" data-admin="del-chapter" data-id="${c.id}">Delete</button>
@@ -226,25 +177,35 @@ async function chaptersHtml(subjects) {
 }
 
 /* -------------------------------- upload ------------------------------- */
-function uploadHtml(subjects) {
+async function uploadHtml(subjects) {
   if (!subjects.length) return emptyState("Add a subject first", "Notes are attached to a chapter.", "grid");
+  const units = await DB.adminListUnits(selectedSubject).catch(() => []);
   return `
-  ${subjectPicker(subjects, selectedSubject)}
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <div style="flex:1;min-width:220px">${subjectPicker(subjects, selectedSubject)}</div>
+    <div class="field" style="min-width:200px">
+      <label>Filter library by unit</label>
+      <select class="select" id="admin-unit-filter">
+        <option value="all" ${selectedUnitFilter === "all" ? "selected" : ""}>All units</option>
+        ${units.map((u) => `<option value="${u.id}" ${selectedUnitFilter === u.id ? "selected" : ""}>U${u.unit_number} · ${esc(u.title)}</option>`).join("")}
+      </select>
+    </div>
+  </div>
   <div class="section-title"><div><span class="eyebrow">HD PDF</span><h2>Upload handwritten notes</h2></div></div>
   <div class="card card--pad">
-    <div class="field"><label>Chapter title</label>
+    <div class="field"><label>Optional new chapter title</label>
       <input class="input" id="up-chapter-title" placeholder="e.g. Simple Harmonic Motion" /></div>
-    <div class="field"><label>Description / topics</label>
+    <div class="field"><label>Optional description / topics</label>
       <textarea class="textarea" id="up-desc" placeholder="What this chapter covers…"></textarea></div>
     <div class="btn-row">
-      <button class="btn btn--primary" id="up-open">${icon("upload")} Choose chapter &amp; PDF</button>
-      <button class="btn btn--ghost" id="up-existing">Upload to existing chapter</button>
+      <button class="btn btn--primary" id="up-existing">${icon("upload")} Upload to existing chapter</button>
+      <button class="btn btn--ghost" id="up-open">${icon("plus")} Create new chapter &amp; upload</button>
     </div>
     <p class="hint" style="margin-top:12px">Select <b>one or many PDFs</b> at once — each file becomes its own note
-    in the chosen chapter. Files are stored at full quality (no compression) and the page count and size are
+    in the chosen chapter. Files are stored at full quality (no compression) and page count and size are
     detected automatically.</p>
   </div>
-  <div class="section-title"><div><span class="eyebrow">Library</span><h2>Existing notes</h2></div></div>
+  <div class="section-title"><div><span class="eyebrow">Library</span><h2>Uploaded PDFs in this subject</h2></div></div>
   <div id="notes-table"><div class="skel" style="height:120px"></div></div>`;
 }
 
@@ -254,9 +215,9 @@ async function usersHtml() {
   return `
   <div class="section-title"><div><span class="eyebrow">${users.length} accounts</span><h2>Registered users</h2></div></div>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Phone</th><th>Name</th><th>College</th><th>Role</th><th>Joined</th><th>Actions</th></tr></thead><tbody>
+    <thead><tr><th>Email</th><th>Name</th><th>College</th><th>Role</th><th>Joined</th><th>Actions</th></tr></thead><tbody>
       ${users.map((u) => `<tr>
-        <td><b>${esc(u.phone || "—")}</b></td>
+        <td><b>${esc(u.email || u.phone || "—")}</b></td>
         <td>${esc(u.full_name || "—")}</td>
         <td>${esc(u.college || "—")}</td>
         <td>${u.role === "admin" ? `<span class="chip chip--live">Admin</span>` : `<span class="chip chip--navy">Student</span>`}</td>
@@ -273,10 +234,18 @@ async function bindAdmin(view) {
   if (pick) {
     pick.onchange = () => {
       selectedSubject = pick.value;
+      selectedUnitFilter = "all";
       const tab = (location.hash.split("/")[2] || "overview");
       location.hash = "#/admin/" + tab;
-      // force re-render even if the hash is unchanged
       window.dispatchEvent(new HashChangeEvent("hashchange"));
+    };
+  }
+
+  const unitFilter = view.querySelector("#admin-unit-filter");
+  if (unitFilter) {
+    unitFilter.onchange = () => {
+      selectedUnitFilter = unitFilter.value;
+      loadNotesTable();
     };
   }
 
@@ -285,6 +254,15 @@ async function bindAdmin(view) {
       const act = btn.dataset.admin;
       const id = btn.dataset.id;
       try {
+        if (act === "manage-pdfs") {
+          selectedSubject = id;
+          selectedUnitFilter = "all";
+          location.hash = "#/admin/upload";
+          return;
+        }
+        if (act === "upload-to-chapter") {
+          return uploadForm(false, id);
+        }
         if (act === "new-subject") return subjectForm(null);
         if (act === "edit-subject") return subjectForm(id);
         if (act === "toggle-subject") {
@@ -349,27 +327,32 @@ async function loadNotesTable() {
   const host = document.getElementById("notes-table");
   if (!host) return;
   const chapters = await DB.adminListChapters(selectedSubject).catch(() => []);
+  const filteredChapters = selectedUnitFilter === "all"
+    ? chapters
+    : chapters.filter((c) => c.unit_id === selectedUnitFilter);
+
   const rows = [];
-  for (const c of chapters.slice(0, 60)) {
+  for (const c of filteredChapters) {
     const notes = await DB.adminListNotes(c.id).catch(() => []);
     notes.forEach((n) => rows.push({ ...n, chapter: c }));
   }
   if (!rows.length) {
-    host.innerHTML = emptyState("No PDFs yet", "Use the upload form above to publish your first notes.", "pdf");
+    host.innerHTML = emptyState("No PDFs yet", "Use the upload buttons above to publish notes for this subject.", "pdf");
     return;
   }
   host.innerHTML = `<div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Note</th><th>Chapter</th><th>Pages</th><th>Size</th><th>Uploaded</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    <thead><tr><th>Note title</th><th>Unit &amp; Chapter</th><th>Pages</th><th>Size</th><th>Uploaded</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     ${rows.map((n) => `<tr>
-      <td>${esc(n.title)}</td>
-      <td>Ch ${n.chapter.chapter_number} · ${esc(n.chapter.title)}</td>
+      <td><b>${esc(n.title)}</b></td>
+      <td>${n.chapter.units ? "U" + n.chapter.units.unit_number + " · " : ""}Ch ${n.chapter.chapter_number} · ${esc(n.chapter.title)}</td>
       <td>${n.page_count || "—"}</td>
       <td>${fmtBytes(n.file_size)}</td>
       <td>${relTime(n.uploaded_at)}</td>
       <td>${n.is_published ? `<span class="chip chip--live">Live</span>` : `<span class="chip chip--draft">Hidden</span>`}</td>
       <td><div class="tbl-actions">
+        <button class="mini-btn" data-note="rename" data-id="${n.id}">Rename</button>
         <button class="mini-btn" data-note="replace" data-id="${n.id}">Replace</button>
-        <button class="mini-btn" data-note="toggle" data-id="${n.id}">${n.is_published ? "Hide" : "Show"}</button>
+        <button class="mini-btn" data-note="toggle" data-id="${n.id}">${n.is_published ? "Unpublish" : "Publish"}</button>
         <button class="mini-btn mini-btn--danger" data-note="del" data-id="${n.id}">Delete</button>
       </div></td></tr>`).join("")}
     </tbody></table></div>`;
@@ -379,15 +362,40 @@ async function loadNotesTable() {
     b.onclick = async () => {
       const n = byId.get(b.dataset.id);
       try {
+        if (b.dataset.note === "rename") {
+          openModal(
+            `<div class="modal__head"><h3>Rename PDF note</h3><button class="modal__x" data-close="1">×</button></div>
+             <div class="field"><label>Note title</label><input class="input" id="rn-title" value="${esc(n.title)}" /></div>
+             <button class="btn btn--primary btn--block" id="rn-save">Save name</button>`,
+            {
+              onMount(body, close) {
+                const inp = body.querySelector("#rn-title");
+                inp.focus();
+                inp.select();
+                body.querySelector("#rn-save").onclick = async () => {
+                  const title = inp.value.trim();
+                  if (!title) return toast("Title is required", "err");
+                  try {
+                    await DB.adminUpdateNote(n.id, { title });
+                    close();
+                    toast("Note renamed", "ok");
+                    loadNotesTable();
+                  } catch (e) { toast(e.message, "err"); }
+                };
+              },
+            }
+          );
+          return;
+        }
         if (b.dataset.note === "del") {
-          if (!(await confirmDialog("Delete note?", "The PDF file and its record will be removed."))) return;
+          if (!(await confirmDialog("Delete note?", "The PDF file and its database record will be removed."))) return;
           await DB.adminDeleteNote(n);
           toast("Note deleted", "ok");
           return loadNotesTable();
         }
         if (b.dataset.note === "toggle") {
           await DB.adminUpdateNote(n.id, { is_published: !n.is_published });
-          toast(n.is_published ? "Note hidden" : "Note published", "ok");
+          toast(n.is_published ? "Note unpublished" : "Note published", "ok");
           return loadNotesTable();
         }
         if (b.dataset.note === "replace") {
@@ -398,7 +406,7 @@ async function loadNotesTable() {
             const file = input.files?.[0];
             if (!file) return;
             try {
-              toast("Uploading replacement…");
+              toast("Uploading replacement PDF…");
               const pages = await countPdfPages(file).catch(() => null);
               const path = await DB.uploadPdf(file, n.chapter.subject_id, n.chapter_id);
               await DB.adminUpdateNote(n.id, { storage_path: path, page_count: pages, file_size: file.size });
@@ -419,7 +427,7 @@ async function subjectForm(id) {
   const subs = await DB.adminListSubjects();
   const s = id ? subs.find((x) => x.id === id) : { name: "", description: "", syllabus: "", icon: "book", is_extra: false, sort_order: subs.length, is_published: true };
   openModal(
-    `<div class="modal__head"><h3>${id ? "Edit subject" : "Add subject"}</h3><button class="modal__x" data-close="1">✕</button></div>
+    `<div class="modal__head"><h3>${id ? "Edit subject" : "Add subject"}</h3><button class="modal__x" data-close="1">×</button></div>
      <div class="field"><label>Subject name</label><input class="input" id="f-name" value="${esc(s.name)}" placeholder="e.g. Engineering Physics" /></div>
      <div class="field"><label>Short description</label><textarea class="textarea" id="f-desc">${esc(s.description || "")}</textarea></div>
      <div class="field"><label>Official syllabus (optional)</label><textarea class="textarea" id="f-syllabus" style="min-height:110px">${esc(s.syllabus || "")}</textarea></div>
@@ -475,7 +483,7 @@ async function unitForm(id) {
   const units = await DB.adminListUnits(selectedSubject);
   const u = id ? units.find((x) => x.id === id) : { unit_number: units.length + 1, title: "" };
   openModal(
-    `<div class="modal__head"><h3>${id ? "Edit unit" : "Add unit"}</h3><button class="modal__x" data-close="1">✕</button></div>
+    `<div class="modal__head"><h3>${id ? "Edit unit" : "Add unit"}</h3><button class="modal__x" data-close="1">×</button></div>
      <div class="field"><label>Unit number</label><input class="input" id="u-no" type="number" min="1" value="${u.unit_number}" /></div>
      <div class="field"><label>Unit title</label><input class="input" id="u-title" value="${esc(u.title)}" placeholder="e.g. Oscillations & Waves" /></div>
      <button class="btn btn--primary btn--block" id="u-save">Save unit</button>`,
@@ -504,7 +512,7 @@ async function chapterForm(id) {
     ? chapters.find((x) => x.id === id)
     : { unit_id: units[0].id, chapter_number: chapters.length + 1, title: "", description: "", topics: [], is_published: true };
   openModal(
-    `<div class="modal__head"><h3>${id ? "Edit chapter" : "Add chapter"}</h3><button class="modal__x" data-close="1">✕</button></div>
+    `<div class="modal__head"><h3>${id ? "Edit chapter" : "Add chapter"}</h3><button class="modal__x" data-close="1">×</button></div>
      <div class="field"><label>Unit</label><select class="select" id="c-unit">
        ${units.map((u) => `<option value="${u.id}" ${u.id === c.unit_id ? "selected" : ""}>U${u.unit_number} · ${esc(u.title)}</option>`).join("")}
      </select></div>
@@ -540,37 +548,42 @@ async function chapterForm(id) {
 }
 
 /* ------------------------------ upload form ----------------------------- */
-async function uploadForm(createChapter) {
+async function uploadForm(createChapter, preselectChapterId = null) {
   const subjects = await DB.adminListSubjects();
   if (!subjects.length) return toast("Add a subject first", "err");
   const subjectId = selectedSubject || subjects[0].id;
   const units = await DB.adminListUnits(subjectId);
   const chapters = await DB.adminListChapters(subjectId);
 
+  const preTitle = document.getElementById("up-chapter-title")?.value.trim() || "";
+  const preDesc = document.getElementById("up-desc")?.value.trim() || "";
+  const forceNewChapter = createChapter || !chapters.length;
+  const initialChapterId = preselectChapterId || chapters[0]?.id || "__new";
+
   openModal(
-    `<div class="modal__head"><h3>Upload HD notes</h3><button class="modal__x" data-close="1">✕</button></div>
+    `<div class="modal__head"><h3>Upload HD notes</h3><button class="modal__x" data-close="1">×</button></div>
      <div class="field"><label>Subject</label><select class="select" id="up-subject">
        ${subjects.map((s) => `<option value="${s.id}" ${s.id === subjectId ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
      </select></div>
      <div class="field"><label>Unit</label><select class="select" id="up-unit">
        ${units.map((u) => `<option value="${u.id}">U${u.unit_number} · ${esc(u.title)}</option>`).join("")}
-       <option value="__new">+ New unit…</option>
+       <option value="__new" ${!units.length ? "selected" : ""}>+ New unit…</option>
      </select></div>
      <div id="new-unit-box" style="display:none">
        <div class="field"><label>New unit number</label><input class="input" id="up-unit-no" type="number" min="1" value="${units.length + 1}" /></div>
        <div class="field"><label>New unit title</label><input class="input" id="up-unit-title" placeholder="Unit title" /></div>
      </div>
      <div class="field"><label>Chapter</label><select class="select" id="up-chapter">
-       ${createChapter ? `<option value="__new">+ Create new chapter</option>` : ""}
-       ${chapters.map((c) => `<option value="${c.id}" ${!createChapter && c.id === chapters[0]?.id ? "selected" : ""}>Ch ${c.chapter_number} · ${esc(c.title)}</option>`).join("")}
+       <option value="__new" ${forceNewChapter ? "selected" : ""}>+ Create new chapter</option>
+       ${chapters.map((c) => `<option value="${c.id}" ${!forceNewChapter && c.id === initialChapterId ? "selected" : ""}>Ch ${c.chapter_number} · ${esc(c.title)}</option>`).join("")}
      </select></div>
      <div id="new-chapter-box">
        <div class="field"><label>Chapter number</label><input class="input" id="up-ch-no" type="number" min="1" value="${chapters.length + 1}" /></div>
-       <div class="field"><label>Chapter title</label><input class="input" id="up-ch-title" placeholder="e.g. Interference & Diffraction" /></div>
-       <div class="field"><label>Description</label><textarea class="textarea" id="up-ch-desc" placeholder="Topics covered"></textarea></div>
+       <div class="field"><label>Chapter title</label><input class="input" id="up-ch-title" value="${esc(preTitle)}" placeholder="e.g. Interference & Diffraction" /></div>
+       <div class="field"><label>Description</label><textarea class="textarea" id="up-ch-desc" placeholder="Topics covered">${esc(preDesc)}</textarea></div>
        <div class="field"><label>Topics (comma separated)</label><input class="input" id="up-ch-topics" placeholder="Interference, Diffraction" /></div>
      </div>
-     <div class="field"><label>Note title</label><input class="input" id="up-title" placeholder="e.g. Unit 2 — Complete Handwritten Notes" /></div>
+     <div class="field"><label>Note title (optional for multiple PDFs)</label><input class="input" id="up-title" placeholder="Leave blank to use each PDF filename" /></div>
      <div class="dropzone" id="up-drop">
        ${icon("upload")}
        <div style="font-weight:700;font-size:13px" id="up-fname">Tap to select PDFs — one or many</div>
@@ -591,7 +604,7 @@ async function uploadForm(createChapter) {
         const newChapterBox = body.querySelector("#new-chapter-box");
         const fileInput = body.querySelector("#up-file");
         const fileList = body.querySelector("#up-filelist");
-        let picked = [];   // [{ file, pages }]
+        let picked = [];
 
         const syncBoxes = () => {
           newUnitBox.style.display = unitSel.value === "__new" ? "block" : "none";
@@ -601,17 +614,18 @@ async function uploadForm(createChapter) {
         async function reloadUnits(preserve = false) {
           const us = await DB.adminListUnits(subSel.value);
           unitSel.innerHTML = us.map((u) => `<option value="${u.id}">U${u.unit_number} · ${esc(u.title)}</option>`).join("") +
-            `<option value="__new">+ New unit…</option>`;
-          if (preserve) unitSel.selectedIndex = 0;
+            `<option value="__new" ${!us.length ? "selected" : ""}>+ New unit…</option>`;
+          if (preserve && us.length) unitSel.selectedIndex = 0;
           await reloadChapters();
           syncBoxes();
         }
         async function reloadChapters() {
           const cs = await DB.adminListChapters(subSel.value);
-          const keepNew = chSel.value === "__new";
+          const keepNew = chSel.value === "__new" || !cs.length;
           chSel.innerHTML = `<option value="__new">+ Create new chapter</option>` +
             cs.map((c) => `<option value="${c.id}">Ch ${c.chapter_number} · ${esc(c.title)}</option>`).join("");
           if (keepNew) chSel.value = "__new";
+          else if (cs.length) chSel.value = cs[0].id;
           syncBoxes();
         }
 
@@ -635,7 +649,7 @@ async function uploadForm(createChapter) {
                   <div class="row__sub"><span>${fmtBytes(f.file.size)}</span><span>•</span>
                     <span>${f.pages ? f.pages + " pages" : "reading…"}</span></div>
                 </div>
-                <button class="mini-btn mini-btn--danger" data-rm="${i}" title="Remove">✕</button>
+                <button class="mini-btn mini-btn--danger" data-rm="${i}" title="Remove">×</button>
               </div>`).join("");
           fileList.querySelectorAll("[data-rm]").forEach((b) => {
             b.onclick = () => { picked.splice(Number(b.dataset.rm), 1); renderList(); };
@@ -671,7 +685,6 @@ async function uploadForm(createChapter) {
           prog.style.display = "block";
           bar.style.width = "6%";
           try {
-            // 1. resolve unit
             let unitId = unitSel.value;
             if (unitId === "__new") {
               const title = body.querySelector("#up-unit-title").value.trim();
@@ -685,7 +698,6 @@ async function uploadForm(createChapter) {
             }
             bar.style.width = "14%";
 
-            // 2. resolve chapter
             let chapterId = chSel.value;
             let chapterTitle = "";
             if (chapterId === "__new") {
@@ -707,7 +719,6 @@ async function uploadForm(createChapter) {
             }
             bar.style.width = "20%";
 
-            // 3. upload every selected PDF (full quality, untouched)
             const baseTitle = body.querySelector("#up-title").value.trim();
             const publish = body.querySelector("#up-pub").checked;
             let done = 0;
@@ -738,9 +749,9 @@ async function uploadForm(createChapter) {
             if (failed.length) {
               toast(done + " uploaded, " + failed.length + " failed: " + failed[0], "err");
             } else {
-              toast(done + (done === 1 ? " note published" : " notes published"), "ok");
+              toast(done + (done === 1 ? " note uploaded" : " notes uploaded"), "ok");
             }
-            location.hash = "#/admin/chapters";
+            location.hash = "#/admin/upload";
             refresh();
           } catch (e) {
             toast(e.message, "err");

@@ -7,10 +7,12 @@
 create extension if not exists pgcrypto;
 
 -- ------------------------------------------------------------
--- 1. PROFILES  (one row per verified phone number)
+-- 1. PROFILES  (one row per account; email/password sign-in)
+--    phone is optional and NULL for email accounts.
 -- ------------------------------------------------------------
 create table if not exists public.profiles (
   id          uuid primary key references auth.users (id) on delete cascade,
+  email       text,
   phone       text,
   full_name   text,
   college     text,
@@ -19,7 +21,17 @@ create table if not exists public.profiles (
   created_at  timestamptz not null default now()
 );
 
--- create the profile automatically for every new auth user
+-- upgrade path for databases created by the older phone-OTP schema
+alter table public.profiles add column if not exists email text;
+alter table public.profiles alter column phone drop not null;
+
+update public.profiles p
+   set email = u.email
+  from auth.users u
+ where u.id = p.id and p.email is null and u.email is not null;
+
+-- create the profile automatically for every new auth user.
+-- The role is NEVER read from user-supplied metadata: every new account is a student.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -27,8 +39,14 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, phone, full_name)
-  values (new.id, new.phone, coalesce(new.raw_user_meta_data ->> 'full_name', ''))
+  insert into public.profiles (id, email, phone, full_name, role)
+  values (
+    new.id,
+    new.email,
+    nullif(new.phone, ''),
+    left(coalesce(new.raw_user_meta_data ->> 'full_name', ''), 80),
+    'student'
+  )
   on conflict (id) do nothing;
   return new;
 end;
@@ -57,7 +75,10 @@ as $$
   );
 $$;
 
--- a user can never promote themselves by editing their own row
+-- A signed-in user can never change a role through the API.
+-- auth.uid() is NULL only for trusted server-side connections (the Supabase
+-- SQL Editor / service_role), which is how the owner is promoted the first time.
+-- Browser requests always carry a user JWT, so they are always checked.
 create or replace function public.protect_role()
 returns trigger
 language plpgsql
@@ -65,7 +86,9 @@ security definer
 set search_path = public
 as $$
 begin
-  if new.role is distinct from old.role and not public.is_admin() then
+  if new.role is distinct from old.role
+     and auth.uid() is not null
+     and not public.is_admin() then
     raise exception 'Only an administrator can change account roles';
   end if;
   return new;
@@ -91,11 +114,25 @@ begin
   if p_role not in ('student', 'admin') then
     raise exception 'Invalid role';
   end if;
+  if p_role = 'student'
+     and (select role from public.profiles where id = p_user) = 'admin'
+     and (select count(*) from public.profiles where role = 'admin') <= 1 then
+    raise exception 'Cannot remove the last administrator';
+  end if;
   update public.profiles set role = p_role where id = p_user;
 end;
 $$;
 
+revoke all on function public.admin_set_role(uuid, text) from public, anon;
+grant execute on function public.admin_set_role(uuid, text) to authenticated;
+
 alter table public.profiles enable row level security;
+
+-- Column-level privileges: even before RLS and the trigger run, the API roles
+-- simply have no permission to write role, email or phone.
+revoke all on public.profiles from anon;
+revoke update on public.profiles from authenticated;
+grant update (full_name, college, branch) on public.profiles to authenticated;
 
 drop policy if exists "profiles read own" on public.profiles;
 create policy "profiles read own" on public.profiles
@@ -398,8 +435,80 @@ create policy "covers admin delete" on storage.objects
   using (bucket_id = 'covers' and public.is_admin());
 
 -- ------------------------------------------------------------
--- 8. MAKE YOURSELF THE ADMINISTRATOR
---    Sign in once with your phone number in the app, then run:
---      update public.profiles set role = 'admin' where phone = '+919876543210';
---    Nobody can do this from the browser.
+-- 8. REGISTRATION GATE  (single-owner app)
+--    Public sign-up is OPEN by default so you can create your owner account.
+--    After that, close it in the database (enforced even if someone calls the
+--    Supabase API directly, bypassing the app):
+--        select public.set_registration_open(false);
+--    Re-open it any time with  select public.set_registration_open(true);
+--    set_registration_open can only be run from the SQL Editor / service role.
+-- ------------------------------------------------------------
+create table if not exists public.app_settings (
+  key   text primary key,
+  value jsonb not null
+);
+
+alter table public.app_settings enable row level security;
+revoke all on public.app_settings from anon, authenticated;
+-- no policies on purpose: the table is invisible to the API
+
+insert into public.app_settings (key, value)
+values ('registration_open', 'true'::jsonb)
+on conflict (key) do nothing;
+
+create or replace function public.registration_open()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select (value)::text = 'true' from public.app_settings where key = 'registration_open'),
+    true
+  );
+$$;
+
+revoke all on function public.registration_open() from public;
+grant execute on function public.registration_open() to anon, authenticated;
+
+create or replace function public.set_registration_open(p_open boolean)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.app_settings (key, value)
+  values ('registration_open', to_jsonb(p_open))
+  on conflict (key) do update set value = excluded.value;
+$$;
+
+revoke all on function public.set_registration_open(boolean) from public, anon, authenticated;
+
+create or replace function public.enforce_registration_gate()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.registration_open() then
+    raise exception 'Registration is closed';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists before_auth_user_created on auth.users;
+create trigger before_auth_user_created
+  before insert on auth.users
+  for each row execute function public.enforce_registration_gate();
+
+-- ------------------------------------------------------------
+-- 9. MAKE YOURSELF THE ADMINISTRATOR  (do this once)
+--    1. Create your account in the app with your email + password.
+--    2. In the SQL Editor run (replace the email):
+--         update public.profiles set role = 'admin' where email = 'you@example.com';
+--    3. Close registration:  select public.set_registration_open(false);
+--    Nobody can do step 2 from the browser: roles cannot be written by the API.
 -- ------------------------------------------------------------

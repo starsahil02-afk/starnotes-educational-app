@@ -1,5 +1,5 @@
 /* STARNOTES · service worker — offline shell for the PWA */
-const CACHE = "starnotes-v1";
+const CACHE = "starnotes-v4";
 const SHELL = [
   "./",
   "./index.html",

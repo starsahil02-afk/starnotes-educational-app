@@ -16,7 +16,7 @@ const previewBanner = () =>
          ${icon("shield")}
          <div><b>Preview catalogue.</b> The backend is not connected yet, so the sample subjects below are
          read-only and accounts are disabled. Open <b>Profile → Backend setup</b> to connect Supabase and
-         switch on real phone OTP, uploads and downloads.</div>
+         switch on real email sign-in, uploads and downloads.</div>
        </div>`
     : "";
 
@@ -121,7 +121,7 @@ export async function home(ctx) {
     <div class="row__icon" style="width:46px;height:46px">${icon("users")}</div>
     <div style="flex:1">
       <div style="font-weight:700;font-size:14px">${esc(name)}</div>
-      <div class="tiny muted">${esc(ctx.profile?.phone || (DB.isPreview() ? "Preview mode" : "Signed in"))}</div>
+      <div class="tiny muted">${esc(ctx.session?.user?.email || ctx.profile?.email || ctx.profile?.phone || (DB.isPreview() ? "Preview mode" : "Signed in"))}</div>
     </div>
     <span class="row__chev">${icon("chev")}</span>
   </a>
@@ -346,7 +346,7 @@ export async function profile(ctx) {
       <div class="row__icon" style="width:56px;height:56px;border-radius:16px;font-size:20px;font-weight:800;font-family:var(--serif)">${esc(initial)}</div>
       <div style="flex:1;min-width:0">
         <div style="font-weight:700;font-size:16px">${esc(p.full_name || "Student")}</div>
-        <div class="small muted">${esc(p.phone || "Preview mode — no account")}</div>
+        <div class="small muted">${esc(ctx.session?.user?.email || p.email || p.phone || "Preview mode — no account")}</div>
         <div style="margin-top:6px">
           <span class="chip ${isAdmin ? "chip--live" : "chip--navy"}">${isAdmin ? "ADMINISTRATOR" : "STUDENT"}</span>
           ${p.branch ? `<span class="chip">${esc(p.branch)}</span>` : ""}
@@ -381,12 +381,12 @@ export async function profile(ctx) {
         <div class="row__body"><div class="row__title">Terms &amp; Conditions</div></div>
         <span class="row__chev">${icon("chev")}</span>
       </a>
-      <button class="row" data-action="backend-setup" style="border:0;box-shadow:none;background:none">
+      ${isAdmin ? `<button class="row" data-action="backend-setup" style="border:0;box-shadow:none;background:none">
         <div class="row__icon">${icon("settings")}</div>
         <div class="row__body"><div class="row__title">Backend setup</div>
           <div class="row__sub"><span>${isConfigured() ? "Connected · " + esc(cfg.supabaseUrl.replace(/^https?:\/\//, "")) : "Not connected — running preview"}</span></div></div>
         <span class="row__chev">${icon("chev")}</span>
-      </button>
+      </button>` : ""}
     </div>
 
     <button class="btn btn--danger btn--block" data-action="logout" style="margin-top:18px">${icon("logout")} Log out</button>
@@ -444,7 +444,7 @@ const LEGAL = {
       <p>STARNOTES is an educational application operated under the brand <b>STARSAHIL</b>. It provides handwritten study notes for B.Tech first-semester students in India.</p>
       <h2>2. Information we collect</h2>
       <ul>
-        <li><b>Mobile number</b> — used to create your account and to deliver a one-time password (OTP) by SMS.</li>
+        <li><b>Email address</b> — used to create your account, sign you in, and send account emails such as confirmation and password reset.</li>
         <li><b>Profile details you choose to add</b> — name, college and branch.</li>
         <li><b>Study activity</b> — chapters viewed, bookmarks, downloads and the last page you read, so you can continue where you left off.</li>
       </ul>
@@ -452,8 +452,8 @@ const LEGAL = {
       <p>We do not collect your contacts, gallery, location, microphone or camera data. We do not sell personal data to anyone.</p>
       <h2>4. How data is stored</h2>
       <p>Accounts, notes metadata and study activity are stored in a managed Postgres database with row-level security, so one student can never read another student's bookmarks, downloads or progress. PDF files are stored in private object storage and served through short-lived signed links.</p>
-      <h2>5. OTP and SMS</h2>
-      <p>One-time passwords are delivered through the SMS provider configured by the operator of this application. Your number is shared with that provider solely to deliver the message.</p>
+      <h2>5. Account emails</h2>
+      <p>Confirmation and password-reset emails are sent through the email service configured by the operator of this application. Your email address is shared with that service solely to deliver those messages.</p>
       <h2>6. Your rights</h2>
       <p>You can edit your profile at any time and request deletion of your account and associated data by writing to the administrator. On deletion, your profile, bookmarks, downloads and reading progress are removed.</p>
       <h2>7. Children</h2>
@@ -467,7 +467,7 @@ const LEGAL = {
       <h2>1. Acceptance</h2>
       <p>By creating an account you agree to these terms. If you do not agree, please do not use STARNOTES.</p>
       <h2>2. Accounts</h2>
-      <p>You must sign up with a mobile number you control and verify it by OTP. You are responsible for activity on your account. One account per person.</p>
+      <p>You must sign up with an email address you control and keep your password private. You are responsible for activity on your account. One account per person.</p>
       <h2>3. Educational use only</h2>
       <p>All notes are provided for personal study. You may not resell, re-upload or commercially redistribute the PDFs. Notes are study aids, not a substitute for your university's official syllabus, textbooks or lectures.</p>
       <h2>4. Content accuracy</h2>

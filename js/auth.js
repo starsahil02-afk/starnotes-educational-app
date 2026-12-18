@@ -1,44 +1,13 @@
 /* ============================================================
-   STARNOTES · phone authentication (real SMS OTP)
+   STARNOTES · email + password authentication (Supabase Auth)
    ============================================================ */
 
 import * as DB from "./db.js";
-import { icon, esc, toast } from "./ui.js";
+import { icon, toast } from "./ui.js";
 import { isConfigured } from "./config.js";
 import { backendModal } from "./screens.js";
 
-const state = {
-  step: "phone",
-  e164: "",
-  display: "",
-  cooldown: 0,
-  timer: null,
-};
-
-function clearTimer() {
-  if (state.timer) clearInterval(state.timer);
-  state.timer = null;
-}
-
-function startCooldown(secs = 45) {
-  state.cooldown = secs;
-  clearTimer();
-  state.timer = setInterval(() => {
-    state.cooldown -= 1;
-    const btn = document.getElementById("resend-btn");
-    if (btn) {
-      if (state.cooldown > 0) {
-        btn.textContent = `Resend in ${state.cooldown}s`;
-        btn.disabled = true;
-      } else {
-        btn.textContent = "Resend OTP";
-        btn.disabled = false;
-        clearTimer();
-      }
-    }
-    if (state.cooldown <= 0) clearTimer();
-  }, 1000);
-}
+const state = { mode: "signin", registrationOpen: true, checked: false };
 
 function shell(inner) {
   return `
@@ -58,147 +27,96 @@ function shell(inner) {
 }
 
 export function renderAuth(view, onAuthenticated) {
-  clearTimer();
-
   const configured = isConfigured();
+  if (!state.registrationOpen) state.mode = "signin";
+  const signup = state.mode === "signup";
 
-  if (state.step === "otp") {
-    view.innerHTML = shell(`
-      <div class="notice" style="margin-bottom:16px">${icon("phone")}
-        <div>We sent a 6-digit code to <b>${esc(state.display)}</b>. It expires in a few minutes.</div>
-      </div>
-      <div class="field">
-        <label>Enter OTP</label>
-        <div class="otp-inputs" id="otp-inputs">
-          ${Array.from({ length: 6 }).map((_, i) => `<input inputmode="numeric" maxlength="1" data-otp="${i}" aria-label="Digit ${i + 1}" />`).join("")}
-        </div>
-      </div>
-      <p class="err-text" id="auth-err" style="min-height:18px"></p>
-      <button class="btn btn--primary btn--block" id="verify-btn">Verify &amp; continue</button>
-      <div style="display:flex;gap:10px;margin-top:10px">
-        <button class="btn btn--ghost btn--sm" id="back-btn" style="flex:1">Change number</button>
-        <button class="btn btn--ghost btn--sm" id="resend-btn" style="flex:1" disabled>Resend in ${state.cooldown}s</button>
-      </div>
-    `);
-
-    const inputs = Array.from(view.querySelectorAll("[data-otp]"));
-    inputs[0]?.focus();
-    inputs.forEach((el, i) => {
-      el.addEventListener("input", () => {
-        el.value = el.value.replace(/\D/g, "").slice(0, 1);
-        if (el.value && i < inputs.length - 1) inputs[i + 1].focus();
-        if (inputs.every((x) => x.value)) submitOtp();
-      });
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Backspace" && !el.value && i > 0) inputs[i - 1].focus();
-      });
-      el.addEventListener("paste", (e) => {
-        const text = (e.clipboardData || window.clipboardData).getData("text").replace(/\D/g, "").slice(0, 6);
-        if (!text) return;
-        e.preventDefault();
-        text.split("").forEach((d, k) => { if (inputs[k]) inputs[k].value = d; });
-        if (inputs.every((x) => x.value)) submitOtp();
-      });
+  if (configured && !state.checked) {
+    state.checked = true;
+    DB.registrationOpen().then((open) => {
+      if (!open) {
+        state.registrationOpen = false;
+        if (document.getElementById("auth-form")) renderAuth(view, onAuthenticated);
+      }
     });
-
-    if (state.cooldown > 0) startCooldown(state.cooldown);
-
-    async function submitOtp() {
-      const code = inputs.map((x) => x.value).join("");
-      if (code.length !== 6) return;
-      const btn = document.getElementById("verify-btn");
-      const err = document.getElementById("auth-err");
-      btn.disabled = true;
-      btn.textContent = "Verifying…";
-      err.textContent = "";
-      try {
-        await DB.verifyOtp(state.e164, code);
-        toast("Verified. Welcome to Starnotes.", "ok");
-        state.step = "phone";
-        onAuthenticated();
-      } catch (e) {
-        err.textContent = e.message;
-        btn.disabled = false;
-        btn.textContent = "Verify & continue";
-        inputs.forEach((x) => (x.value = ""));
-        inputs[0].focus();
-      }
-    }
-
-    document.getElementById("verify-btn").onclick = submitOtp;
-    document.getElementById("back-btn").onclick = () => {
-      state.step = "phone";
-      renderAuth(view, onAuthenticated);
-    };
-    document.getElementById("resend-btn").onclick = async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        await DB.sendOtp(state.e164);
-        toast("New OTP sent.", "ok");
-        startCooldown(45);
-      } catch (err) {
-        toast(err.message, "err");
-        btn.disabled = false;
-      }
-    };
-    return;
   }
 
-  /* ---------------- phone step ---------------- */
   view.innerHTML = shell(`
     ${configured ? "" : `<div class="notice" style="margin-bottom:16px">${icon("shield")}
-      <div><b>Backend not connected.</b> Real OTP sign-in needs your Supabase project. Connect it to enable
-      accounts, or preview the interface below.</div></div>`}
-    <div class="field">
-      <label>Mobile number</label>
-      <div class="phone-input">
-        <span>+91</span>
-        <input id="phone" type="tel" inputmode="numeric" maxlength="10" placeholder="98765 43210" autocomplete="tel-national" />
-      </div>
-      <p class="hint">We will send a one-time password by SMS to verify this number.</p>
+      <div><b>Backend not connected.</b> Sign-in needs your Supabase project. Connect it, or preview the interface below.</div></div>`}
+    <form id="auth-form" novalidate>
+      ${signup ? `<div class="field"><label for="auth-name">Full name</label>
+        <input class="input" id="auth-name" type="text" autocomplete="name" maxlength="80" /></div>` : ""}
+      <div class="field"><label for="auth-email">Email</label>
+        <input class="input" id="auth-email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" /></div>
+      <div class="field"><label for="auth-pass">Password</label>
+        <input class="input" id="auth-pass" type="password" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="${signup ? "At least 8 characters" : "Your password"}" /></div>
+      <p class="err-text" id="auth-err" role="alert" style="min-height:18px"></p>
+      <button class="btn btn--primary btn--block" id="auth-submit" type="submit" ${configured ? "" : "disabled"}>${signup ? "Create account" : "Sign in"}</button>
+    </form>
+    <div class="btn-row" style="margin-top:10px">
+      ${state.registrationOpen ? `<button class="btn btn--ghost btn--sm" id="mode-btn" style="flex:1" type="button">${signup ? "I have an account" : "Create account"}</button>` : ""}
+      ${signup ? "" : `<button class="btn btn--ghost btn--sm" id="reset-btn" style="flex:1" type="button" ${configured ? "" : "disabled"}>Forgot password</button>`}
     </div>
-    <p class="err-text" id="auth-err" style="min-height:18px"></p>
-    <button class="btn btn--primary btn--block" id="send-btn" ${configured ? "" : "disabled"}>Send OTP</button>
     ${configured ? "" : `<div class="btn-row" style="margin-top:10px">
-      <button class="btn btn--ghost btn--sm" id="setup-btn" style="flex:1">Connect backend</button>
-      <button class="btn btn--gold btn--sm" id="preview-btn" style="flex:1">Preview app</button>
+      <button class="btn btn--ghost btn--sm" id="setup-btn" style="flex:1" type="button">Connect backend</button>
+      <button class="btn btn--gold btn--sm" id="preview-btn" style="flex:1" type="button">Preview app</button>
     </div>`}
     <p class="auth-foot">By continuing you agree to our
-      <a href="#/terms">Terms</a> and <a href="#/privacy">Privacy Policy</a>.<br/>
-      Your number is used only for sign-in and account recovery.</p>
+      <a href="#/terms">Terms</a> and <a href="#/privacy">Privacy Policy</a>.</p>
   `);
 
-  const phoneEl = document.getElementById("phone");
   const errEl = document.getElementById("auth-err");
-  const sendBtn = document.getElementById("send-btn");
+  const emailEl = document.getElementById("auth-email");
+  const passEl = document.getElementById("auth-pass");
+  const nameEl = document.getElementById("auth-name");
+  const submitBtn = document.getElementById("auth-submit");
 
-  phoneEl?.addEventListener("input", () => {
-    phoneEl.value = phoneEl.value.replace(/\D/g, "").slice(0, 10);
+  document.getElementById("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
     errEl.textContent = "";
-  });
-  phoneEl?.addEventListener("keydown", (e) => { if (e.key === "Enter") sendBtn?.click(); });
-
-  sendBtn?.addEventListener("click", async () => {
-    const digits = (phoneEl.value || "").replace(/\D/g, "");
-    if (!/^[6-9]\d{9}$/.test(digits)) {
-      errEl.textContent = "Enter a valid 10-digit Indian mobile number.";
-      return;
-    }
-    sendBtn.disabled = true;
-    sendBtn.textContent = "Sending…";
+    const email = emailEl.value.trim();
+    const password = passEl.value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { errEl.textContent = "Enter a valid email address."; return; }
+    if (!password) { errEl.textContent = "Enter your password."; return; }
+    if (signup && password.length < 8) { errEl.textContent = "Password must be at least 8 characters."; return; }
+    submitBtn.disabled = true;
+    const label = submitBtn.textContent;
+    submitBtn.textContent = signup ? "Creating…" : "Signing in…";
     try {
-      state.e164 = "+91" + digits;
-      state.display = "+91 " + digits.slice(0, 5) + " " + digits.slice(5);
-      await DB.sendOtp(state.e164);
-      state.step = "otp";
-      state.cooldown = 45;
-      renderAuth(view, onAuthenticated);
-      toast("OTP sent to your mobile.", "ok");
-    } catch (e) {
-      errEl.textContent = e.message;
-      sendBtn.disabled = false;
-      sendBtn.textContent = "Send OTP";
+      if (signup) {
+        const data = await DB.signUpEmail(email, password, nameEl.value.trim());
+        if (!data?.session) {
+          toast("Account created. Check your email to confirm, then sign in.", "ok");
+          state.mode = "signin";
+          renderAuth(view, onAuthenticated);
+          return;
+        }
+      } else {
+        await DB.signInEmail(email, password);
+      }
+      toast("Welcome to Starnotes.", "ok");
+      onAuthenticated();
+    } catch (err) {
+      errEl.textContent = err.message;
+      submitBtn.disabled = false;
+      submitBtn.textContent = label;
+    }
+  });
+
+  document.getElementById("mode-btn")?.addEventListener("click", () => {
+    state.mode = signup ? "signin" : "signup";
+    renderAuth(view, onAuthenticated);
+  });
+
+  document.getElementById("reset-btn")?.addEventListener("click", async () => {
+    const email = emailEl.value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) { errEl.textContent = "Enter your email above first."; return; }
+    try {
+      await DB.resetPassword(email);
+      toast("If that email exists, a reset link has been sent.", "ok");
+    } catch (err) {
+      errEl.textContent = err.message;
     }
   });
 
@@ -209,8 +127,52 @@ export function renderAuth(view, onAuthenticated) {
   });
 }
 
+/* Shown after the user opens the password-recovery email link.
+   onDone() is called after the password was changed; onCancel() signs out. */
+export function renderResetPassword(view, { onDone, onCancel }) {
+  view.innerHTML = shell(`
+    <h2 style="font-size:18px;margin:0 0 6px;text-align:center">Set a new password</h2>
+    <p class="small muted" style="text-align:center;margin:0 0 16px">Choose a new password for your account.</p>
+    <form id="reset-form" novalidate>
+      <div class="field"><label for="rp-pass">New password</label>
+        <input class="input" id="rp-pass" type="password" autocomplete="new-password" placeholder="At least 8 characters" /></div>
+      <div class="field"><label for="rp-pass2">Confirm new password</label>
+        <input class="input" id="rp-pass2" type="password" autocomplete="new-password" placeholder="Repeat the password" /></div>
+      <p class="err-text" id="rp-err" role="alert" style="min-height:18px"></p>
+      <button class="btn btn--primary btn--block" id="rp-submit" type="submit">Update password</button>
+    </form>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn btn--ghost btn--sm" id="rp-cancel" style="flex:1" type="button">Cancel</button>
+    </div>
+  `);
+
+  const errEl = document.getElementById("rp-err");
+  const submitBtn = document.getElementById("rp-submit");
+  document.getElementById("rp-pass").focus();
+
+  document.getElementById("reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl.textContent = "";
+    const p1 = document.getElementById("rp-pass").value;
+    const p2 = document.getElementById("rp-pass2").value;
+    if (p1.length < 8) { errEl.textContent = "Password must be at least 8 characters."; return; }
+    if (p1 !== p2) { errEl.textContent = "The two passwords do not match."; return; }
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Updating…";
+    try {
+      await DB.updatePassword(p1);
+      toast("Password updated.", "ok");
+      onDone();
+    } catch (err) {
+      errEl.textContent = err.message;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Update password";
+    }
+  });
+
+  document.getElementById("rp-cancel").addEventListener("click", onCancel);
+}
+
 export function resetAuthState() {
-  clearTimer();
-  state.step = "phone";
-  state.e164 = "";
+  state.mode = "signin";
 }

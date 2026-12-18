@@ -5,7 +5,7 @@
 import * as DB from "./db.js";
 import { initReader, openReader, closeReader } from "./reader.js";
 import { icon, esc, toast, setActiveTab, closeModal, confirmDialog } from "./ui.js";
-import { renderAuth, resetAuthState } from "./auth.js";
+import { renderAuth, renderResetPassword, resetAuthState } from "./auth.js";
 import * as Screens from "./screens.js";
 import { admin } from "./admin.js";
 
@@ -14,6 +14,7 @@ const state = {
   session: null,
   ready: false,
   rendering: false,
+  recovery: false,
 };
 
 /* ------------------------------ theme ------------------------------ */
@@ -60,6 +61,30 @@ async function render() {
   const root = parts[0] || "home";
 
   const authed = Boolean(state.profile);
+
+  // Opened from a password-recovery email: nothing else is reachable until
+  // the user sets a new password or cancels (which signs them out).
+  if (state.recovery) {
+    showChrome(false);
+    renderResetPassword(view, {
+      onDone: async () => {
+        state.recovery = false;
+        try { state.profile = await DB.getProfile(); } catch { /* ignore */ }
+        location.hash = "#/home";
+        render();
+      },
+      onCancel: async () => {
+        state.recovery = false;
+        try { await DB.signOut(); } catch { /* ignore */ }
+        state.profile = null;
+        state.session = null;
+        location.hash = "#/home";
+        render();
+      },
+    });
+    state.rendering = false;
+    return;
+  }
 
   if (!authed && !PUBLIC_ROUTES.has(root)) {
     showChrome(false);
@@ -232,7 +257,7 @@ function wireGlobal() {
     }
 
     if (action === "logout") {
-      const ok = await confirmDialog("Log out?", "You will need your phone number and a fresh OTP to sign in again.", "Log out");
+      const ok = await confirmDialog("Log out?", "You will need your email and password to sign in again.", "Log out");
       if (!ok) return;
       try {
         await DB.signOut();
@@ -288,12 +313,18 @@ async function boot({ skipAuthCheck = false } = {}) {
       }
     } else {
       try {
+        const redirect = await DB.consumeAuthRedirect();
+        if (redirect?.error) toast(redirect.error, "err");
+        else if (redirect?.type === "recovery") state.recovery = true;
+        else if (redirect) toast("Email confirmed. Welcome to Starnotes.", "ok");
+
         const s = await DB.session();
         if (s) {
           state.session = s;
           state.profile = await DB.getProfile();
           DB.onAuthChange(async (event) => {
             if (event === "SIGNED_OUT") {
+              state.recovery = false;
               state.profile = null;
               render();
             }
