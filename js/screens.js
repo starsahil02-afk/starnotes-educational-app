@@ -53,6 +53,7 @@ export async function home(ctx) {
   const totalChapters = Object.values(stats).reduce((a, s) => a + (s.chapters || 0), 0);
   const name = ctx.profile?.full_name?.trim() || "Student";
   const firstName = name.split(" ")[0];
+  const isAdmin = ctx.profile?.role === "admin";
 
   const html = `
   ${previewBanner()}
@@ -89,6 +90,7 @@ export async function home(ctx) {
     ${extra.map((s) => subjectCard(s, stats[s.id])).join("")}
   </div>` : ""}
 
+  ${isAdmin ? `
   <div class="section-title">
     <div><span class="eyebrow">Fresh uploads</span><h2>Recently Uploaded Notes</h2></div>
     <a href="#/subjects">Browse</a>
@@ -99,7 +101,7 @@ export async function home(ctx) {
     <div><span class="eyebrow">Most read</span><h2>Popular Notes</h2></div>
   </div>
   <div class="row-list">${popular.length ? popular.map(noteRow).join("") : emptyState("Nothing popular yet", "Downloads will rank your classmates' favourites here.", "chart")}</div>
-
+` : ""}
   ${viewed.length ? `
   <div class="section-title"><div><span class="eyebrow">Pick up again</span><h2>Recently Viewed Chapters</h2></div></div>
   <div class="row-list">${viewed.map(chapterRow).join("")}</div>` : ""}
@@ -163,6 +165,38 @@ export async function subjects(ctx) {
 export async function subject(ctx, id) {
   const s = await DB.getSubject(id);
   if (!s) return { html: notFound("Subject not found") };
+   const isAdmin = ctx.profile?.role === "admin";
+let hasAccess = isAdmin;
+
+if (!isAdmin) {
+  try {
+    hasAccess = await DB.hasPurchasedSubject(id);
+  } catch (error) {
+    console.error("Purchase check failed:", error);
+    hasAccess = false;
+  }
+}
+  if (!hasAccess) {
+    return {
+      tab: "subjects",
+      html: `
+        <a class="btn btn--ghost btn--sm" href="#/subjects">
+          ${icon("back")} All subjects
+        </a>
+        <div class="card card--pad" style="margin-top:16px;text-align:center">
+          <h2>${esc(s.name)}</h2>
+          <p class="muted">Unlock this subject to access all units, chapters and notes.</p>
+          <h2>₹50</h2>
+          <button class="btn btn--primary btn--block"
+            data-action="checkout-subject"
+            data-id="${esc(s.id)}"
+            data-name="${esc(s.name)}">
+            Unlock Subject · Pay ₹50
+          </button>
+        </div>
+        ${footer()}`
+    };
+  }
   const [units, chapters] = await Promise.all([DB.listUnits(id), DB.listChapters(id)]);
   const byUnit = new Map();
   units.forEach((u) => byUnit.set(u.id, []));
@@ -224,6 +258,31 @@ export async function subject(ctx, id) {
 export async function chapter(ctx, id) {
   const c = await DB.getChapter(id);
   if (!c) return { html: notFound("Chapter not found") };
+    const isAdmin = ctx.profile?.role === "admin";
+  const hasAccess = isAdmin || await DB.hasPurchasedSubject(c.subject_id);
+
+  if (!hasAccess) {
+    const subjectName = c.subjects?.name || "This subject";
+    return {
+      tab: "subjects",
+      html: `
+        <a class="btn btn--ghost btn--sm" href="#/subjects">
+          ${icon("back")} All subjects
+        </a>
+        <div class="card card--pad" style="margin-top:16px;text-align:center">
+          <h2>${esc(subjectName)}</h2>
+          <p class="muted">Purchase this subject to unlock its chapters and notes.</p>
+          <h2>₹50</h2>
+          <button class="btn btn--primary btn--block"
+            data-action="checkout-subject"
+            data-id="${esc(c.subject_id)}"
+            data-name="${esc(subjectName)}">
+            Unlock Subject · Pay ₹50
+          </button>
+        </div>
+        ${footer()}`
+    };
+  }
   DB.recordView(id).catch(() => {});
   const [notes, bookmarked] = await Promise.all([
     DB.listNotes({ chapterId: id }),
@@ -364,6 +423,8 @@ export async function profile(ctx) {
       <button class="btn btn--gold btn--block" data-action="save-profile">Save changes</button>
     </div>
 
+    
+
     <div class="section-title"><div><h2>Preferences</h2></div></div>
     <div class="card" style="padding:6px">
       <button class="row" data-action="toggle-theme" style="border:0;box-shadow:none;background:none">
@@ -447,11 +508,12 @@ const LEGAL = {
         <li><b>Mobile number</b> — used to create your account and to deliver a one-time password (OTP) by SMS.</li>
         <li><b>Profile details you choose to add</b> — name, college and branch.</li>
         <li><b>Study activity</b> — chapters viewed, bookmarks, downloads and the last page you read, so you can continue where you left off.</li>
+        <li><b>Payment records</b> — Razorpay order and payment identifiers, amount, currency and verification status for study-material payments.</li>
       </ul>
       <h2>3. What we never collect</h2>
       <p>We do not collect your contacts, gallery, location, microphone or camera data. We do not sell personal data to anyone.</p>
       <h2>4. How data is stored</h2>
-      <p>Accounts, notes metadata and study activity are stored in a managed Postgres database with row-level security, so one student can never read another student's bookmarks, downloads or progress. PDF files are stored in private object storage and served through short-lived signed links.</p>
+      <p>Accounts, notes metadata, study activity and your payment records are stored in a managed Postgres database with row-level security, so one student can never read another student's bookmarks, downloads, progress or payment records. Payment details are processed by Razorpay; STARNOTES does not store card or bank credentials. PDF files are stored in private object storage and served through short-lived signed links.</p>
       <h2>5. OTP and SMS</h2>
       <p>One-time passwords are delivered through the SMS provider configured by the operator of this application. Your number is shared with that provider solely to deliver the message.</p>
       <h2>6. Your rights</h2>

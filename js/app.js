@@ -8,6 +8,7 @@ import { icon, esc, toast, setActiveTab, closeModal, confirmDialog } from "./ui.
 import { renderAuth, resetAuthState } from "./auth.js";
 import * as Screens from "./screens.js";
 import { admin } from "./admin.js";
+import { beginSubjectCheckout } from "./payments.js";
 
 const state = {
   profile: null,
@@ -220,6 +221,11 @@ function wireGlobal() {
       } catch (err) { toast(err.message, "err"); }
       return;
     }
+
+    if (action === "checkout-subject") {
+  await beginSubjectCheckout(t, t.dataset.id, t.dataset.name);
+  return;
+}
 
     if (action === "toggle-theme") {
       toggleTheme();

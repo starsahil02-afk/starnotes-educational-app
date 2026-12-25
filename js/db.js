@@ -359,6 +359,52 @@ export async function updateProfile(patch) {
   return true;
 }
 
+async function invokePaymentFunction(name, body) {
+  const sb = await client();
+  const { data, error } = await sb.functions.invoke(name, { body });
+  if (error) {
+    let message = error.message || "Payment request failed.";
+    if (error.context instanceof Response) {
+      const payload = await error.context.clone().json().catch(() => null);
+      if (payload?.error) message = payload.error;
+    }
+    throw new Error(message);
+  }
+  if (!data || data.error) throw new Error(data?.error || "Payment request failed.");
+  return data;
+}
+
+export async function createRazorpayOrder(subjectId) {
+  if (isPreview()) throw new Error("Connect Supabase before making a payment.");
+  if (!subjectId) throw new Error("Subject ID is required.");
+  return invokePaymentFunction("create-razorpay-order", {
+    subject_id: subjectId,
+  });
+}
+
+export async function verifyRazorpayPayment(payment) {
+  if (isPreview()) throw new Error("Connect Supabase before verifying a payment.");
+  return invokePaymentFunction("verify-razorpay-payment", payment);
+}
+export async function hasPurchasedSubject(subjectId) {
+  if (isPreview()) return false;
+
+  const sb = await client();
+  const { data: auth } = await sb.auth.getUser();
+
+  if (!auth?.user) return false;
+
+  const { data, error } = await sb
+    .from("subject_purchases")
+    .select("id")
+    .eq("user_id", auth.user.id)
+    .eq("subject_id", subjectId)
+    .eq("status", "paid")
+    .maybeSingle();
+
+  if (error) fail(error, "Could not check subject purchase.");
+  return !!data;
+}
 /* ============================================================
    BOOKMARKS / DOWNLOADS / PROGRESS
    ============================================================ */
@@ -710,7 +756,7 @@ export async function adminSetRole(userId, role) {
   if (error) fail(error);
 }
 
-export const DB = {
+export const DB = { hasPurchasedSubject,
   mode, isPreview, client,
   listSubjects, getSubject, listUnits, listChapters, getChapter, getNote, listNotes,
   recentNotes, popularNotes, subjectStats, search,
