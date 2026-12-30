@@ -13,8 +13,8 @@
    ============================================================ */
 
 const DEFAULTS = {
-  supabaseUrl: "",
-  supabaseAnonKey: "",
+  supabaseUrl: "https://pmrswqevmpdisugqjygv.supabase.co",
+  supabaseAnonKey: "sb_publishable_Zio-n1BH2__1LXWR9xQD7w_YqAgvF3U",
   bucket: "notes",
 };
 
