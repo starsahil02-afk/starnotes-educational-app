@@ -259,8 +259,7 @@ export async function chapter(ctx, id) {
   const c = await DB.getChapter(id);
   if (!c) return { html: notFound("Chapter not found") };
     const isAdmin = ctx.profile?.role === "admin";
-  let hasAccess = isAdmin; || await DB.hasPurchasedSubject(c.subject_id);
-
+  let hasAccess = isAdmin || await DB.hasPurchasedSubject(c.subject_id);
   if (!hasAccess) {
     const subjectName = c.subjects?.name || "This subject";
     return {

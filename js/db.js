@@ -307,7 +307,27 @@ export async function sendOtp(phone) {
   if (error) fail(error, "Could not send the OTP.");
   return true;
 }
+export async function signInWithEmail(email, password) {
+  if (isPreview()) throw new Error("Connect the backend first.");
 
+  const sb = await client();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (error) throw error;
+  return data;
+}
+export async function resetPassword(email) {
+  if (isPreview()) throw new Error("Connect the backend first.");
+
+  const sb = await client();
+  const { error } = await sb.auth.resetPasswordForEmail(email);
+
+  if (error) fail(error, "Could not send password reset email.");
+  return true;
+}
 export async function verifyOtp(phone, token) {
   const sb = await client();
   const { data, error } = await sb.auth.verifyOtp({ phone, token, type: "sms" });
@@ -753,7 +773,7 @@ export async function adminListUsers() {
 export async function adminSetRole(userId, role) {
   const sb = await client();
   const { error } = await sb.rpc("admin_set_role", { p_user: userId, p_role: role });
-  if (error) fail(error);
+  if (error) fail(error);signIn
 }
 
 export const DB = { hasPurchasedSubject,
