@@ -13,10 +13,10 @@
     "serve": "npx --yes http-server -p 4173 -c-1 ."
   },
   "dependencies": {
-    "@capacitor/android": "^6.2.0",
-    "@capacitor/core": "^6.2.0"
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4"
   },
   "devDependencies": {
-    "@capacitor/cli": "^6.2.0"
+    "@capacitor/cli": "^6.2.4"
   }
 }

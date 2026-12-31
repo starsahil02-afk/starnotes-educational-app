@@ -131,7 +131,7 @@ export async function listChapters(subjectId, { includeDrafts = false } = {}) {
   const sb = await client();
   let q = sb
     .from("chapters")
-    .select("id,unit_id,subject_id,chapter_number,title,description,topics,is_published,sort_order")
+    .select("id,unit_id,subject_id,chapter_number,title,description,topics,is_published")
     .eq("subject_id", subjectId)
     .order("chapter_number", { ascending: true });
   if (!includeDrafts) q = q.eq("is_published", true);
@@ -319,6 +319,23 @@ export async function signInWithEmail(email, password) {
   if (error) throw error;
   return data;
 }
+export async function signUpWithEmail(email, password, name) {
+  if (isPreview()) throw new Error("Connect the backend first.");
+
+  const sb = await client();
+  const { data, error } = await sb.auth.signUp({
+    email,
+    password,
+    options: {
+      data: {
+        full_name: name.trim(),
+      },
+    },
+  });
+
+  if (error) fail(error, "Could not create account.");
+  return data;
+}
 export async function resetPassword(email) {
   if (isPreview()) throw new Error("Connect the backend first.");
 
@@ -364,7 +381,12 @@ export async function getProfile() {
   if (error) fail(error, "Could not load your profile.");
   if (data) return data;
   // profile row should be created by a DB trigger; create defensively if missing
-  const row = { id: user.id, phone: user.phone, full_name: "", role: "student" };
+  const row = {
+  id: user.id,
+  phone: user.phone,
+  full_name: user.user_metadata?.full_name || "",
+  role: "student",
+};
   await sb.from("profiles").insert(row);
   return row;
 }
